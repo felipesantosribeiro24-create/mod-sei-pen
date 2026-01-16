@@ -84,7 +84,11 @@ class ReceberProcedimentoRN extends InfraRN
 
           // Processa o recebimento do processo em uma transação isolada
           $objMetadadosProcedimento->arrHashComponenteBaixados = $arrHashComponenteBaixados;
-          $this->receberProcedimentoInterno($objMetadadosProcedimento);
+          $objProcedimentoDTO = $this->receberProcedimentoInterno($objMetadadosProcedimento);
+          // Verificar se precisa reordenar processo
+          $this->validarReordenacaoProcesso($objMetadadosProcedimento, $objProcedimentoDTO);
+
+          $this->validarPedidoSincronizacaoMultiplosOrgaos($objProcedimentoDTO);
       }
     } catch(Exception $e) {
         $mensagemErro = InfraException::inspecionar($e);
@@ -98,7 +102,7 @@ class ReceberProcedimentoRN extends InfraRN
   protected function receberProcedimentoInternoControlado($parObjMetadadosProcedimento)
     {
     try {
-        $bolReproducaoUltimoTramite = $parObjMetadadosProcedimento->metadados->reproducaoDeTramite;
+        $bolReproducaoUltimoTramite = $parObjMetadadosProcedimento->metadados->reproducaoDeTramite; 
         $numIdTramite = $parObjMetadadosProcedimento->IDT;
         $strNumeroRegistro = $parObjMetadadosProcedimento->metadados->NRE;
         $arrHashComponenteBaixados = $parObjMetadadosProcedimento->arrHashComponenteBaixados;
@@ -186,9 +190,9 @@ class ReceberProcedimentoRN extends InfraRN
 
         $this->enviarProcedimentoUnidade($objProcedimentoDTO, null, $bolProcedimentoExistente);
 
-        if ($bolReproducaoUltimoTramite) {
-          $this->adicionarAtividadeReproducaoUltimoTramite($objProcedimentoDTO);
-        }
+      if ($bolReproducaoUltimoTramite) {
+        $this->adicionarAtividadeReproducaoUltimoTramite($objProcedimentoDTO);
+      }
 
         $this->validarPosCondicoesTramite($parObjMetadadosProcedimento, $objProcedimentoDTO);
 
@@ -196,6 +200,8 @@ class ReceberProcedimentoRN extends InfraRN
         $this->objEnviarReciboTramiteRN->enviarReciboTramiteProcesso($numIdTramite, $arrHashComponenteBaixados);
 
         $this->gravarLogDebug("Registrando a conclusão do recebimento do trâmite $numIdTramite", 2);
+
+        return $objProcedimentoDTO;
     } catch (Exception $e) {
         $mensagemErro = InfraException::inspecionar($e);
         $this->gravarLogDebug($mensagemErro);
@@ -203,6 +209,9 @@ class ReceberProcedimentoRN extends InfraRN
         throw $e;
     }
   }
+  
+
+  
 
     /**
      * Validação preliminar dos metadados do protocolo
@@ -255,9 +264,9 @@ class ReceberProcedimentoRN extends InfraRN
 
       $arrComponentesDigitaisPresentes = array_diff_key($arrHashComponentesProtocolo, $arrHashPendentesRecebimento);
       $numQtdComponentesPresentes = count($arrComponentesDigitaisPresentes);
-      if ($numQtdComponentesPresentes > 0) {
-        $this->gravarLogDebug("{$numQtdComponentesPresentes} Componente(s) digital(is) já presente(s) no processo", 2);
-      }
+    if ($numQtdComponentesPresentes > 0) {
+      $this->gravarLogDebug("{$numQtdComponentesPresentes} Componente(s) digital(is) já presente(s) no processo", 2);
+    }
   
       $qtdComponentesEnviadosRecebidos = $numQtdComponentes - $numQtdComponentesPresentes;
       $this->gravarLogDebug("Serão enviado(s)/recebido(s) {$qtdComponentesEnviadosRecebidos} Componente(s) digital(is)", 2);
@@ -492,7 +501,7 @@ class ReceberProcedimentoRN extends InfraRN
             $objReabrirProcessoDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
             $objReabrirProcessoDTO->setNumIdUsuario(SessaoSEI::getInstance()->getNumIdUsuario());
             $objProcedimentoRN = new ProcedimentoRN();
-            $objProcedimentoRN->reabrirRN0966($objReabrirProcessoDTO);
+            //$objProcedimentoRN->reabrirRN0966($objReabrirProcessoDTO);
         }
 
           //Realiza o desbloqueio do processo
@@ -568,6 +577,9 @@ class ReceberProcedimentoRN extends InfraRN
         $this->gravarLogDebug("Notificando serviços do Tramita GOV.BR sobre ciência da recusa do trâmite " . $numIdTramite, 2);
         $this->objProcessoEletronicoRN->cienciaRecusa($numIdTramite);
 
+        // Valida as pós-condições de recusa/cancelamento de processo de sincronização
+        $motivoRecusa = mb_convert_encoding($this->objProcessoEletronicoRN->reduzirCampoTexto($tramite->justificativaDaRecusa, 500), 'ISO-8859-1', 'UTF-8');
+        $this->objProcessoEletronicoRN->validarProcessoRecusaCancelamento($objProcessoEletronicoDTO->getDblIdProcedimento(), $motivoRecusa);
     } catch (Exception $e) {
         $mensagemErro = InfraException::inspecionar($e);
         $this->gravarLogDebug($mensagemErro);
@@ -670,11 +682,13 @@ class ReceberProcedimentoRN extends InfraRN
                       $objComponenteDigitalPDTO = new ComponenteDigitalDTO();
                       $objComponenteDigitalPDTO->retTodos();
                       $objComponenteDigitalPDTO->setNumIdAnexo($objAnexoDTO->getNumIdAnexo());
-                      $objComponenteDigitalPDTO->setNumMaxRegistrosRetorno(1);
+                      
                       $objComponenteDigitalBD = new ComponenteDigitalBD($this->getObjInfraIBanco());
-                      $objComponenteDigitalPDTO = $objComponenteDigitalBD->consultar($objComponenteDigitalPDTO);
-                      if ($objComponenteDigitalPDTO != null) {
-                        $objComponenteDigitalBD->excluir($objComponenteDigitalPDTO);
+                      $arrObjComponenteDigitalPDTO = $objComponenteDigitalBD->listar($objComponenteDigitalPDTO);
+                      if (count($arrObjComponenteDigitalPDTO) > 0) {
+                        foreach ($arrObjComponenteDigitalPDTO as $objComponenteDigitalPDTO) {
+                            $objComponenteDigitalBD->excluir($objComponenteDigitalPDTO);
+                        }
                       }
                       $objAnexoRN->excluirRN0226([$objAnexoDTO]); // precisa excluir componente digital primeiro
                       $bolEnviarComponentesDigitais = true;
@@ -1771,6 +1785,13 @@ class ReceberProcedimentoRN extends InfraRN
           $objDocumentoDTO->setStrConteudo(null);
           $objDocumentoDTO->setStrStaDocumento(DocumentoRN::$TD_EXTERNO);
 
+          $identificacao = is_array($objDocumento->identificacao) ? json_decode($objDocumento->identificacao['complemento'], true) : json_decode($objDocumento->identificacao->complemento, true);
+          $bolAutenticacao = false;
+        if (is_array($identificacao) && array_key_exists('tipo_conferencia', $identificacao)) {
+            $bolAutenticacao = true;
+            $objDocumentoDTO->setNumIdTipoConferencia(999);
+        }
+
           $objProtocoloDTO = new ProtocoloDTO();
           $objDocumentoDTO->setObjProtocoloDTO($objProtocoloDTO);
           $objProtocoloDTO->setDblIdProtocolo(null);
@@ -1869,6 +1890,95 @@ class ReceberProcedimentoRN extends InfraRN
           );
         
           $objDocumentoDTOGerado = $objDocumentoRN->cadastrarRN0003($objDocumentoDTO);
+
+           $arrObjDocumento = (array)$objDocumento;
+        foreach ($arrObjDocumento['componentesDigitais'] as $componentesDigital) {
+          $arrObjComponentesDigital = (array)$componentesDigital;
+          foreach ($arrObjComponentesDigital['assinaturasDigitais'] as $assinaturasDigital) {
+            if (!is_array($assinaturasDigital)) {
+              $assinaturasDigital = json_decode(json_encode($assinaturasDigital), true);
+            }
+            $assinaturaPorSenha = $assinaturasDigital['cadeiaDoCertificado']['conteudo'] == 'vazio';
+
+            //lança tarefa de assinatura
+            $arrObjAtributoAndamentoDTO = array();
+            $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+            $objAtributoAndamentoDTO->setStrNome('DOCUMENTO');
+            $objAtributoAndamentoDTO->setStrValor($objProcedimentoDTO2->getStrProtocoloProcedimentoFormatado());
+            $objAtributoAndamentoDTO->setStrIdOrigem($objDocumentoDTOGerado->getDblIdDocumento());
+            $arrObjAtributoAndamentoDTO[] = $objAtributoAndamentoDTO;
+
+            $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+            $objAtributoAndamentoDTO->setStrNome('USUARIO');
+            $objAtributoAndamentoDTO->setStrValor(SessaoSEI::getInstance()->getStrSiglaUsuario().'¥'.SessaoSEI::getInstance()->getStrNomeUsuario());
+            $objAtributoAndamentoDTO->setStrIdOrigem(SessaoSEI::getInstance()->getNumIdUsuario());
+            $arrObjAtributoAndamentoDTO[] = $objAtributoAndamentoDTO;
+
+            $idTarefa = $bolAutenticacao ? TarefaRN::$TI_AUTENTICACAO_DOCUMENTO : TarefaRN::$TI_ASSINATURA_DOCUMENTO;
+
+            $objAtividadeDTO = new AtividadeDTO();
+            $objAtividadeDTO->setDblIdProtocolo($parObjProcedimentoDTO->getDblIdProcedimento());
+            $objAtividadeDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+            $objAtividadeDTO->setNumIdTarefa($idTarefa);
+            $objAtividadeDTO->setArrObjAtributoAndamentoDTO($arrObjAtributoAndamentoDTO);
+
+            $objAtividadeRN = new AtividadeRN();
+            $objAtividadeDTO = $objAtividadeRN->gerarInternaRN0727($objAtividadeDTO);
+
+            $formaAutenticacao = $assinaturaPorSenha ? 'S' : 'C';
+            $numeroSerie = null;
+            $moduloOrigem = '';
+            $arrayObservacao = !is_null($assinaturasDigital['observacao']) ? json_decode($assinaturasDigital['observacao'], true) : null;
+            if (is_array($arrayObservacao)) {
+              if (isset($arrayObservacao['forma_autenticacao'])) {
+                $formaAutenticacao = $arrayObservacao['forma_autenticacao'];
+              }
+              if (isset($arrayObservacao['numero_serie'])) {
+                $numeroSerie = $arrayObservacao['numero_serie'];
+              }
+              if (isset($arrayObservacao['modulo_origem'])) {
+                $moduloOrigem = $arrayObservacao['modulo_origem'];
+              }
+            }
+            if ($bolAutenticacao) {
+              $tarjaAssinatura = $assinaturaPorSenha ? TarjaAssinaturaRN::$TT_AUTENTICACAO_SENHA : TarjaAssinaturaRN::$TT_AUTENTICACAO_CERTIFICADO_DIGITAL;
+            } else {
+              $tarjaAssinatura = $assinaturaPorSenha ? TarjaAssinaturaRN::$TT_ASSINATURA_SENHA : TarjaAssinaturaRN::$TT_ASSINATURA_CERTIFICADO_DIGITAL;
+            }
+
+            $objTarjaAssinaturaDTO = new TarjaAssinaturaDTO();
+            $objTarjaAssinaturaDTO->setNumMaxRegistrosRetorno(1);
+            $objTarjaAssinaturaDTO->setStrStaTarjaAssinatura($tarjaAssinatura);
+            $objTarjaAssinaturaDTO->retNumIdTarjaAssinatura();
+            $objTarjaAssinaturaRN = new TarjaAssinaturaRN();
+            $objTarjaAssinaturaDTO = $objTarjaAssinaturaRN->consultar($objTarjaAssinaturaDTO);
+
+            if ($objTarjaAssinaturaDTO == null) { 
+              throw new InfraException('Módulo do Tramita: Tarja de Assinatura de "ASSINATURA_CERTIFICADO_DIGITAL" não pode ser localizado.');
+            }
+
+            $idTarja = $objTarjaAssinaturaDTO->getNumIdTarjaAssinatura();
+
+            $objAssinaturaDTO = new AssinaturaDTO();
+            $objAssinaturaDTO->setDblIdDocumento($objDocumentoDTOGerado->getDblIdDocumento());
+            $objAssinaturaDTO->setStrProtocoloDocumentoFormatado($objProtocoloDTO->getStrProtocoloFormatado());
+            $objAssinaturaDTO->setNumIdUsuario(SessaoSEI::getInstance()->getNumIdUsuario());
+            $objAssinaturaDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+            $objAssinaturaDTO->setStrNome(mb_convert_encoding($assinaturasDigital['nome'], 'ISO-8859-1', 'UTF-8'));
+            $objAssinaturaDTO->setDblCpf($assinaturasDigital['cpf']);
+            $objAssinaturaDTO->setStrTratamento(mb_convert_encoding($assinaturasDigital['cargo'], 'ISO-8859-1', 'UTF-8'));
+            $objAssinaturaDTO->setNumIdTarjaAssinatura($idTarja);
+            $objAssinaturaDTO->setStrStaFormaAutenticacao($formaAutenticacao);
+            $objAssinaturaDTO->setStrNumeroSerieCertificado($numeroSerie);
+            $objAssinaturaDTO->setStrSinAtivo('S');
+            $objAssinaturaDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+            $objAssinaturaDTO->setStrModuloOrigem($moduloOrigem);
+            $objAssinaturaDTO->setStrP7sBase64($assinaturaPorSenha ? null : $assinaturasDigital['cadeiaDoCertificado']['conteudo']);
+
+            $objAssinaturaRN = new AssinaturaRN();
+            $objAssinaturaRN->cadastrarRN1319($objAssinaturaDTO);
+          }
+        }
 
           $objAtividadeDTOVisualizacao = new AtividadeDTO();
           $objAtividadeDTOVisualizacao->setDblIdProtocolo($objDocumentoDTO->getDblIdProcedimento());
@@ -2129,7 +2239,50 @@ class ReceberProcedimentoRN extends InfraRN
             //Procedimento anexado será aquele contido na lista de documentos do processo principal
             $objEntradaAnexarProcessoAPI->setIdProcedimentoAnexado($objProtocolo->idProcedimentoSEI);
             $objEntradaAnexarProcessoAPI->setProtocoloProcedimentoAnexado($objProtocolo->protocolo);
-            $this->objSeiRN->anexarProcesso($objEntradaAnexarProcessoAPI);
+
+            //Busca a unidade em ao qual o processo foi anteriormente expedido
+            //Esta unidade deverá ser considerada para posterior desbloqueio do processo e reabertura
+            $numIdUnidade = ProcessoEletronicoRN::obterUnidadeParaRegistroDocumento($parDblIdProcedimento);
+            SessaoSEI::getInstance()->setNumIdUnidadeAtual($numIdUnidade);
+
+            try {
+              $objAtividadeDTO = new AtividadeDTO();
+              $objAtividadeDTO->retDthConclusao();
+              $objAtividadeDTO->setDblIdProtocolo($parObjProtocolo->idProcedimentoSEI);
+              $objAtividadeDTO->setNumIdUnidade($numIdUnidade);
+
+              $objAtividadeRN = new AtividadeRN();
+              $arrObjAtividadeDTO = $objAtividadeRN->listarRN0036($objAtividadeDTO);
+              $flgReabrir = true;
+
+              foreach ($arrObjAtividadeDTO as $objAtividadeDTO) {
+                if ($objAtividadeDTO->getDthConclusao() == null) {
+                  $flgReabrir = false;
+                }
+              }
+
+              $objProcedimentoDTO = new ProcedimentoDTO();
+              $objProcedimentoDTO->setDblIdProcedimento($parObjProtocolo->idProcedimentoSEI);
+              $objProcedimentoDTO->retTodos();
+              $objProcedimentoDTO->retStrProtocoloProcedimentoFormatado();
+
+              $objProcedimentoRN = new ProcedimentoRN();
+              $objProcedimentoDTO = $objProcedimentoRN->consultarRN0201($objProcedimentoDTO);
+
+              if ($flgReabrir) {
+                $objEntradaReabrirProcessoAPI = new EntradaReabrirProcessoAPI();
+                $objEntradaReabrirProcessoAPI->setIdProcedimento($parObjProtocolo->idProcedimentoSEI);
+                $this->objSeiRN->reabrirProcesso($objEntradaReabrirProcessoAPI);
+              }
+
+              $this->objSeiRN->anexarProcesso($objEntradaAnexarProcessoAPI);
+
+              $numUnidadeReceptora = ModPenUtilsRN::obterUnidadeRecebimento();
+              $this->enviarProcedimentoUnidade($objProcedimentoDTO, $numUnidadeReceptora);
+            } finally {
+              $numUnidadeReceptora = ModPenUtilsRN::obterUnidadeRecebimento();
+              SessaoSEI::getInstance()->setNumIdUnidadeAtual($numUnidadeReceptora);
+            }
           }
         }
 
@@ -2415,6 +2568,101 @@ class ReceberProcedimentoRN extends InfraRN
     $objAtividadeRN = new AtividadeRN();
     $objAtividadeRN->gerarInternaRN0727($objAtividadeDTO);
 
+  }
+
+  private function adicionarAtividadeTramiteMultiplosOrgao(ProcedimentoDTO $objProcedimentoDTO) 
+  {
+    $arrTiProcessoEletronico = [
+      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS),
+      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS),
+      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS),
+      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS),
+      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS),
+      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS_REMETENTE)
+    ];
+
+    $objAtividadeDTO = new AtividadeDTO();
+    $objAtividadeDTO->setDblIdProtocolo($objProcedimentoDTO->getDblIdProcedimento());
+    $objAtividadeDTO->setNumIdTarefa($arrTiProcessoEletronico, InfraDTO::$OPER_IN);
+    $objAtividadeDTO->setOrdDthAbertura(InfraDTO::$TIPO_ORDENACAO_DESC);
+    $objAtividadeDTO->setNumMaxRegistrosRetorno(1);
+    $objAtividadeDTO->retNumIdAtividade();
+    $objAtividadeDTO->retNumIdTarefa();
+    $objAtividadeDTO->retDblIdProcedimentoProtocolo();
+  
+    $objAtividadeRN = new AtividadeRN();
+    $objAtividadeDTO = $objAtividadeRN->consultarRN0033($objAtividadeDTO);
+
+    $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS);
+    if ($objAtividadeDTO !== null) {
+      switch ($objAtividadeDTO->getNumIdTarefa()) {
+        case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS):
+          $idTarefa =ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS);
+            break;
+
+        case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS):
+          $objAtividadeRN->concluirRN0726([$objAtividadeDTO]);
+          $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS);
+            break;
+
+        case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS):
+          $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS_REMETENTE);
+            break;
+
+        default:
+            break;
+      }
+    }
+
+    $objTarefaDTO = new TarefaDTO();
+    $objTarefaDTO->retNumIdTarefa();
+    $objTarefaDTO->retStrSinLancarAndamentoFechado();
+    $objTarefaDTO->setNumIdTarefa($idTarefa);
+
+    $objTarefaRN = new TarefaRN();
+    $objTarefaDTO = $objTarefaRN->consultar($objTarefaDTO);
+
+    if($objTarefaDTO === null) {
+      return false;
+    }
+
+    $idTarefa = $objTarefaDTO->getNumIdTarefa();
+    $strDataHoraAtual = InfraData::getStrDataHoraAtual();
+    $objAtividadeDTO = new AtividadeDTO();
+    $objAtividadeDTO->setDblIdProtocolo($objProcedimentoDTO->getDblIdProcedimento());
+    $objAtividadeDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+    $objAtividadeDTO->setNumIdUsuario(SessaoSEI::getInstance()->getNumIdUsuario());
+    $objAtividadeDTO->setNumIdUnidadeOrigem(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+    $objAtividadeDTO->setNumIdUsuarioOrigem(SessaoSEI::getInstance()->getNumIdUsuario());
+    $objAtividadeDTO->setNumIdUsuarioAtribuicao(SessaoSEI::getInstance()->getNumIdUsuario());
+    $objAtividadeDTO->setNumIdTarefa($idTarefa);
+    $objAtividadeDTO->setStrSinInicial('N');
+    $objAtividadeDTO->setDtaPrazo(null);
+    $objAtividadeDTO->setNumIdUsuarioAtribuicao(null);
+    $objAtividadeDTO->setNumIdUsuarioVisualizacao(null);
+    $objAtividadeDTO->setDthAbertura($strDataHoraAtual);
+    $objAtividadeDTO->setNumTipoVisualizacao(AtividadeRN::$TV_VISUALIZADO);
+
+    if ($objTarefaDTO->getStrSinLancarAndamentoFechado() == 'S') {
+      //lança andamento fechado
+      $objAtividadeDTO->setNumIdUsuarioConclusao(SessaoSEI::getInstance()->getNumIdUsuario());
+      $objAtividadeDTO->setDthConclusao($strDataHoraAtual);
+    } else {
+      $objAtividadeDTO->setNumIdUsuarioConclusao(null);
+      $objAtividadeDTO->setDthConclusao(null);
+    }
+
+    $objAtividadeBD = new AtividadeBD($this->getObjInfraIBanco());
+    $objAtividadeDTO = $objAtividadeBD->cadastrar($objAtividadeDTO);
+
+    $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+    $objAtributoAndamentoDTO->setStrNome('PROTOCOLO_FORMATADO');
+    $objAtributoAndamentoDTO->setStrValor($objProcedimentoDTO->getStrProtocoloProcedimentoFormatado());
+    $objAtributoAndamentoDTO->setStrIdOrigem($objProcedimentoDTO->getDblIdProcedimento());
+    $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+    $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+    $objAtributoAndamentoRN = new AtributoAndamentoRN();
+    $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
   }
 
   private function enviarProcedimentoUnidade(ProcedimentoDTO $parObjProcedimentoDTO, $parUnidadeDestino = null, $retransmissao = false)
@@ -2811,7 +3059,21 @@ class ReceberProcedimentoRN extends InfraRN
       $arrDblIdDocumentosProcesso = $this->objProcessoEletronicoRN->listarAssociacoesDocumentos($parObjProcedimentoDTO->getDblIdProcedimento());
       $objProtocolo = ProcessoEletronicoRN::obterProtocoloDosMetadados($parObjMetadadosProcedimento);
       $arrObjDocumentosMetadados = ProcessoEletronicoRN::obterDocumentosProtocolo($objProtocolo);
-    if(count($arrDblIdDocumentosProcesso) <> count($arrObjDocumentosMetadados)) {
+      
+      $multiplosOrgaos = false;
+      $propriedadesAdicionais = isset($parObjMetadadosProcedimento->propriedadesAdicionais)
+          ? ($parObjMetadadosProcedimento->propriedadesAdicionais ?: [])
+          : [];
+    if (in_array('multiplosOrgaos', array_column($propriedadesAdicionais, 'chave'))) {
+      foreach ($propriedadesAdicionais as $key => $valor) {
+        if ($valor->chave === 'multiplosOrgaos' && $valor->valor === 'true') {
+          $multiplosOrgaos = true;
+          break;
+        }
+      }
+    }
+
+    if(!$multiplosOrgaos && count($arrDblIdDocumentosProcesso) <> count($arrObjDocumentosMetadados)) {
         $strProtocoloFormatado = $parObjProcedimentoDTO->getStrProtocoloProcedimentoFormatado();
         $strMensagemErro = "- Quantidade de documentos do processo [$strProtocoloFormatado]:" . count($arrDblIdDocumentosProcesso) . " não confere com a registrada nos dados do processo enviado externamente: ".count($arrObjDocumentosMetadados).". \n";
         $strMensagemErro .= "- IDs de Documentos do Processo: ". json_encode($arrDblIdDocumentosProcesso).". \n";
@@ -2820,6 +3082,126 @@ class ReceberProcedimentoRN extends InfraRN
 
     if(!InfraString::isBolVazia($strMensagemErro)) {
         throw new InfraException($strMensagemPadrao . $strMensagemErro);
+    }
+  }
+
+  protected function validarPedidoSincronizacaoMultiplosOrgaos($parObjProcedimentoDTO)
+  {
+    try {
+      $objProcessoEletronicoRN = new ProcessoEletronicoRN();
+      if ($objProcessoEletronicoRN->validarProcessoMultiplosOrgaos($parObjProcedimentoDTO->getDblIdProcedimento())) {
+        $this->adicionarAtividadeTramiteMultiplosOrgao($parObjProcedimentoDTO);
+      }
+    } catch (Exception $e) {
+        $mensagemErro = InfraException::inspecionar($e);
+        $this->gravarLogDebug($mensagemErro);
+    }
+  }
+
+  protected function validarReordenacaoProcesso($parObjMetadadosProcedimento, $parObjProcedimentoDTO)
+  {
+      // Valida se a quantidade de documentos registrados confere com a quantidade informada nos metadados
+      $arrDblIdDocumentosProcesso = $this->objProcessoEletronicoRN->listarAssociacoesDocumentos($parObjProcedimentoDTO->getDblIdProcedimento());
+      $objProtocolo = ProcessoEletronicoRN::obterProtocoloDosMetadados($parObjMetadadosProcedimento);
+      $arrObjDocumentosMetadados = ProcessoEletronicoRN::obterDocumentosProtocolo($objProtocolo);
+      $arrObjDocumentosMetadados = $this->adicionarIdDocumentoPorComponenteDigital($arrObjDocumentosMetadados);
+      
+      $this->atualizarOrdenDocumentosRecebidos($parObjProcedimentoDTO, $arrDblIdDocumentosProcesso, $arrObjDocumentosMetadados);
+  }
+
+  protected function atualizarOrdenDocumentosRecebidos($parObjProcedimentoDTO, $arrDblIdDocumentosProcesso, $arrObjDocumentosMetadados)
+  {
+    $objProcedimentoDTO = new ProcedimentoDTO();
+     $objProcedimentoDTO->setDblIdProcedimento($parObjProcedimentoDTO->getDblIdProcedimento());
+
+    $arrObjRelProtocoloProtocoloDTO = array();
+    $arrColocarNoFinal = array();
+    $numIdOrdem = 0;
+    foreach ($arrDblIdDocumentosProcesso as $idDocumentosProcesso) {
+      $objRelProtocoloProtocoloDTO = new RelProtocoloProtocoloDTO();
+      $objRelProtocoloProtocoloDTO->setDblIdRelProtocoloProtocolo($idDocumentosProcesso['IdProtocolo']);
+
+      $semOrdem = true;
+      foreach ($arrObjDocumentosMetadados as $objDocumentoMetadado) {
+        if ($idDocumentosProcesso['IdProtocolo'] == $objDocumentoMetadado->idProtocoloSEI) {
+          $objRelProtocoloProtocoloDTO->setNumSequencia($objDocumentoMetadado->ordem - 1);
+          $semOrdem = false;
+          break;
+        }
+      }
+      
+      if ($semOrdem) {
+        $arrColocarNoFinal[] = $objRelProtocoloProtocoloDTO;
+        continue;
+      }
+
+      $arrObjRelProtocoloProtocoloDTO[] = $objRelProtocoloProtocoloDTO;
+      $numIdOrdem++;
+    }
+
+    foreach ($arrColocarNoFinal as $objRelProtocoloProtocoloDTO) {
+      $objRelProtocoloProtocoloDTO->setNumSequencia($numIdOrdem);
+      $arrObjRelProtocoloProtocoloDTO[] = $objRelProtocoloProtocoloDTO;
+      $numIdOrdem++;
+    }
+
+    $objProcedimentoDTO->setArrObjRelProtocoloProtocoloDTO($arrObjRelProtocoloProtocoloDTO);
+    
+    $this->alterarOrdem($objProcedimentoDTO);
+  }
+
+  protected function adicionarIdDocumentoPorComponenteDigital($arrObjDocumentosMetadados)
+  {
+    foreach ($arrObjDocumentosMetadados as $key => $objDocumentosMetadados) {
+      $objComponenteDigitalDTO = new ComponenteDigitalDTO();
+      $objComponenteDigitalDTO->retTodos();
+      $objComponenteDigitalDTO->setStrHashConteudo($objDocumentosMetadados->componentesDigitais[0]->hash->conteudo);
+      $objComponenteDigitalDTO->setStrNome(mb_convert_encoding($objDocumentosMetadados->componentesDigitais[0]->nome, 'ISO-8859-1', 'UTF-8'));
+      $objComponenteDigitalDTO->setNumOrdemDocumento($objDocumentosMetadados->ordem ?: 1);
+      $objComponenteDigitalDTO->setNumMaxRegistrosRetorno(1);
+      $objComponenteDigitalBD = new ComponenteDigitalBD($this->getObjInfraIBanco());
+
+      $objComponenteDigitalDTO = $objComponenteDigitalBD->consultar($objComponenteDigitalDTO);
+      if ($objComponenteDigitalDTO) {
+        $arrObjDocumentosMetadados[$key]->idProtocoloSEI = $objComponenteDigitalDTO->getDblIdDocumento();
+      }
+    }
+
+    return $arrObjDocumentosMetadados;
+  }
+
+  protected function alterarOrdem(ProcedimentoDTO $objProcedimentoDTO) {
+    try {
+      $arrOrdemNova = InfraArray::converterArrInfraDTO($objProcedimentoDTO->getArrObjRelProtocoloProtocoloDTO(), 'IdRelProtocoloProtocolo');
+
+      $objRelProtocoloProtocoloDTO = new RelProtocoloProtocoloDTO();
+      $objRelProtocoloProtocoloDTO->retDblIdRelProtocoloProtocolo();
+      $objRelProtocoloProtocoloDTO->retNumSequencia();
+      $objRelProtocoloProtocoloDTO->setDblIdRelProtocoloProtocolo($arrOrdemNova, InfraDTO::$OPER_IN);
+      $objRelProtocoloProtocoloDTO->setOrdNumSequencia(InfraDTO::$TIPO_ORDENACAO_ASC);
+
+      $objRelProtocoloProtocoloRN = new RelProtocoloProtocoloRN();
+
+      $arrOrdemBanco = InfraArray::converterArrInfraDTO($objRelProtocoloProtocoloRN->listarRN0187($objRelProtocoloProtocoloDTO), 'IdRelProtocoloProtocolo');
+
+      if ($arrOrdemBanco !== $arrOrdemNova) {
+        foreach ($objProcedimentoDTO->getArrObjRelProtocoloProtocoloDTO() as $objRelProtocoloProtocoloDTO) {
+          $dto = new RelProtocoloProtocoloDTO();
+          $dto->setDblIdProtocolo2($objRelProtocoloProtocoloDTO->getDblIdRelProtocoloProtocolo());
+          $dto->retTodos();
+
+          $objRelProtocoloProtocoloBD = new RelProtocoloProtocoloBD($this->getObjInfraIBanco());
+          $dto = $objRelProtocoloProtocoloBD->consultar($dto);
+
+          if ($dto && $objRelProtocoloProtocoloDTO->getNumSequencia() != $dto->getNumSequencia()) {
+            $dto->setNumSequencia($objRelProtocoloProtocoloDTO->getNumSequencia());
+            $objRelProtocoloProtocoloBD->alterar($dto);
+          }
+        }
+      }
+    } catch (Exception $e) {
+      // throw new InfraException('Erro alterando ordem dos protocolos.', $e);
+      $this->gravarLogDebug("Erro alterando ordem dos protocolos." . $e->getMessage(), 2);
     }
   }
 

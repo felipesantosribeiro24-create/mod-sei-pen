@@ -29,6 +29,23 @@ class ProcessoEletronicoRN extends InfraRN
   public static $TI_PROCESSO_ELETRONICO_REPRODUCAO_ULTIMO_TRAMITE_EXPEDIDO = 'PEN_REPRODUCAO_ULTIMO_TRAMITE_EXPEDIDO';
   public static $TI_PROCESSO_ELETRONICO_REPRODUCAO_ULTIMO_TRAMITE_RECEBIDO = 'PEN_REPRODUCAO_ULTIMO_TRAMITE_RECEBIDO';
   public static $TI_PROCESSO_ELETRONICO_REPRODUCAO_ULTIMO_TRAMITE_FINALIZADO = 'PEN_REPRODUCAO_ULTIMO_TRAMITE_FINALIZADO';
+  
+
+  public static $TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS = 'PEN_ENVIO_MULTIPLOS_ORGAOS';
+  public static $TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS = 'PEN_RECEBIMENTO_MULTIPLOS_ORGAOS';
+  public static $TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS = 'PEN_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS';
+  public static $TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS = 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS';
+
+  public static $TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_SUCESSO = 'PEN_SINC_MULTIPLOS_ORGAOS_SUCESSO';
+  public static $TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO = 'PEN_SINC_MULTIPLOS_ORGAOS_CANCELADO';
+  public static $TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_RECUSA = 'PEN_SINC_MULTIPLOS_ORGAOS_RECUSA';
+  public static $TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO_AUTO = 'PEN_SINC_MULTIPLOS_ORGAOS_CANCELADO_AUTO';
+  
+  public static $TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS_RECEBIDO = 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS_RECEBIDO';
+  public static $TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS = 'PEN_PEDIDO_ENVIO_MULTIPLOS_ORGAOS';
+  public static $TI_PROCESSO_ELETRONICO_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS = 'PEN_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS';
+  public static $TI_PROCESSO_ELETRONICO_AUTO_ENVIO_MULTIPLOS_ORGAOS = 'PEN_PROCESSO_AUTO_ENVIO_MULTIPLOS_ORGAOS';
+  public static $TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS_REMETENTE = 'PEN_ENVIO_MULTIPLOS_ORGAOS_REMETENTE';
 
     /* TIPO DE PROTOCOLO RECEBIDO PELO BARRAMENTO - SE PROCESSO OU DOCUMENTO AVULSO */
   public static $STA_TIPO_PROTOCOLO_PROCESSO = 'P';
@@ -40,6 +57,7 @@ class ProcessoEletronicoRN extends InfraRN
   public static $STA_SIGILO_SIGILOSO = '3';
 
     /* RELAÇÃO DE SITUAÇÕES POSSÍVEIS EM UM TRÂMITE */
+  public static $STA_SITUACAO_TRAMITE_SOLICITACAO_PENDENCIA = 0;
   public static $STA_SITUACAO_TRAMITE_NAO_INICIADO = 0;                       // Não Iniciado - Aguardando envio de Metadados pela solução
   public static $STA_SITUACAO_TRAMITE_INICIADO = 1;                           // Iniciado - Metadados recebidos pela solução
   public static $STA_SITUACAO_TRAMITE_COMPONENTES_ENVIADOS_REMETENTE = 2;     // Componentes digitais recebidos pela solução
@@ -886,7 +904,8 @@ class ProcessoEletronicoRN extends InfraRN
 
 
   public function construirCabecalho($strNumeroRegistro, $idRepositorioOrigem, $idUnidadeOrigem, $idRepositorioDestino,
-        $idUnidadeDestino, $urgente = false, $motivoUrgencia = 0, $enviarTodosDocumentos = false, $dblIdProcedimento = null
+        $idUnidadeDestino, $urgente = false, $motivoUrgencia = 0, $enviarTodosDocumentos = false, $dblIdProcedimento = null,
+        $multiplosOrgaos = true
     ) {
 
       $cabecalho = [
@@ -918,6 +937,13 @@ class ProcessoEletronicoRN extends InfraRN
       $atribuirInfoModulo = $this->atribuirInformacoesModuloREST();
 
       $cabecalho['propriedadesAdicionais'] = array_merge($atribuirInformacoes, $atribuirInfoModulo);
+
+      if ($multiplosOrgaos) {
+        $cabecalho['propriedadesAdicionais'][] = [
+          'chave' => 'multiplosOrgaos',
+          'valor' => "true"
+        ];
+      }
 
       return $cabecalho;
   }
@@ -1253,6 +1279,23 @@ class ProcessoEletronicoRN extends InfraRN
 
     } catch (\Exception $e) {
         $mensagem = "Falha na solicitação de metadados do processo";
+        $detalhes = InfraString::formatarJavaScript($this->tratarFalhaWebService($e));
+        throw new InfraException($mensagem, $e, $detalhes);
+    }
+  }
+
+  public function solicitarSincronizarTramite($parNumIdentificacaoTramite)
+    {
+      $endpoint = "sincroniza-tramite/{$parNumIdentificacaoTramite}";
+    try {
+        $parametros = [
+        'IDT' => $parNumIdentificacaoTramite
+        ];
+            
+        return $this->get($endpoint, $parametros);
+
+    } catch (\Exception $e) {
+        $mensagem = "Falha ao solicitar a sincronização do trâmite";
         $detalhes = InfraString::formatarJavaScript($this->tratarFalhaWebService($e));
         throw new InfraException($mensagem, $e, $detalhes);
     }
@@ -1717,7 +1760,21 @@ class ProcessoEletronicoRN extends InfraRN
     }
   }
 
-  public function consultarTramites($parNumIdTramite = null, $parNumeroRegistro = null, $parNumeroUnidadeRemetente = null, $parNumeroUnidadeDestino = null, $parProtocolo = null, $parNumeroRepositorioEstruturas = null)
+  /**
+   * Consulta trâmites de processo
+   *
+   * @param  null|integer $parNumIdTramite
+   * @param  null|string  $parNumeroRegistro
+   * @param  null|integer $parNumeroUnidadeRemetente
+   * @param  null|integer $parNumeroUnidadeDestino 
+   * @param  null|string  $parProtocolo
+   * @param  null|integer $parNumeroRepositorioEstruturas
+   * @param  null|string  $situacaoAtual
+   * @param  null|integer $limit
+   * @return null|array   Array de objetos TramiteDTO
+   * @throws InfraException
+   */
+  public function consultarTramites($parNumIdTramite = null, $parNumeroRegistro = null, $parNumeroUnidadeRemetente = null, $parNumeroUnidadeDestino = null, $parProtocolo = null, $parNumeroRepositorioEstruturas = null, $situacaoAtual = null, $limit = null)
     {
       $endpoint = 'tramites';
     try
@@ -1745,6 +1802,14 @@ class ProcessoEletronicoRN extends InfraRN
             $parametros['protocolo'] = $parProtocolo;
         }
 
+        if (!is_null($situacaoAtual)) {
+            $parametros['situacaoAtual'] = $situacaoAtual;
+        }
+
+        if (!is_null($limit)) {
+            $parametros['quantidadeDeRegistros'] = $limit;
+        }
+
         $arrResultado = $this->get($endpoint, $parametros);
 
         if (isset($arrResultado->tramites) && !empty($arrResultado->tramites[0])) {
@@ -1762,6 +1827,88 @@ class ProcessoEletronicoRN extends InfraRN
 
             $arrObjTramite[] = $this->converterArrayParaObjeto($arrResultado->tramites[0]);
             $arrObjTramite[0]->itensHistorico = (object) $itensHistorico;
+
+        }
+
+        return $arrObjTramite;
+
+    } catch (\Exception $e) {
+        $mensagem = "Falha na consulta de trâmites de processo";
+        $detalhes = InfraString::formatarJavaScript($this->tratarFalhaWebService($e));
+        throw new InfraException($mensagem, $e, $detalhes);
+    }
+  }
+
+  /**
+   * Consulta trâmites de processo
+   *
+   * @param  null|integer $parNumIdTramite
+   * @param  null|string  $parNumeroRegistro
+   * @param  null|integer $parNumeroUnidadeRemetente
+   * @param  null|integer $parNumeroUnidadeDestino 
+   * @param  null|string  $parProtocolo
+   * @param  null|integer $parNumeroRepositorioEstruturas
+   * @param  null|string  $situacaoAtual
+   * @param  null|integer $limit
+   * @return null|array   Array de objetos TramiteDTO
+   * @throws InfraException
+   */
+  public function consultarTramitesTodos($parNumIdTramite = null, $parNumeroRegistro = null, $parNumeroUnidadeRemetente = null, $parNumeroUnidadeDestino = null, $parProtocolo = null, $parNumeroRepositorioEstruturas = null, $situacaoAtual = null, $limit = null)
+    {
+      $endpoint = 'tramites';
+    try
+      {
+        $arrObjTramite = [];
+        $parametros = [
+        'IDT' => $parNumIdTramite
+        ];
+
+        if(!is_null($parNumeroRegistro)) {
+            $parametros['NRE'] = $parNumeroRegistro;
+        }
+
+        if(!is_null($parNumeroUnidadeRemetente) && !is_null($parNumeroRepositorioEstruturas)) {
+            $parametros['remetente']['identificacaoDoRepositorioDeEstruturas'] = $parNumeroRepositorioEstruturas;
+            $parametros['remetente']['numeroDeIdentificacaoDaEstrutura'] = $parNumeroUnidadeRemetente;
+        }
+
+        if(!is_null($parNumeroUnidadeDestino) && !is_null($parNumeroRepositorioEstruturas)) {
+            $parametros['destinatario']['identificacaoDoRepositorioDeEstruturas'] = $parNumeroRepositorioEstruturas;
+            $parametros['destinatario']['numeroDeIdentificacaoDaEstrutura'] = $parNumeroUnidadeDestino;
+        }
+
+        if (!is_null($parProtocolo)) {
+            $parametros['protocolo'] = $parProtocolo;
+        }
+
+        if (!is_null($situacaoAtual)) {
+            $parametros['situacaoAtual'] = $situacaoAtual;
+        }
+
+        if (!is_null($limit)) {
+            $parametros['quantidadeDeRegistros'] = $limit;
+        }
+
+        $arrResultado = $this->get($endpoint, $parametros);
+
+        if (isset($arrResultado->tramites) && $arrResultado->totalDeRegistros > 0) {
+
+          foreach ($arrResultado->tramites as $key => $tramite) {
+            $itensHistorico = [];
+            foreach ($tramite->mudancasDeSituacao as $mudancaDeSituacao) {
+              $itensHistorico['operacao'][] = $mudancaDeSituacao;
+            }
+
+            $arrResultado->tramites[$key] = array_filter(
+              get_object_vars($arrResultado->tramites[$key]),
+              function ($value) {
+                return !is_null($value);
+              }
+            );
+
+            $arrObjTramite[] = $this->converterArrayParaObjeto($arrResultado->tramites[$key]);
+            $arrObjTramite[$key]->itensHistorico = (object) $itensHistorico;
+          }
 
         }
 
@@ -2276,6 +2423,18 @@ class ProcessoEletronicoRN extends InfraRN
     try {
         $objProcessoEletronicoBD = new ProcessoEletronicoBD($this->getObjInfraIBanco());
         return $objProcessoEletronicoBD->contar($objProcessoEletronicoDTO);
+    }catch(Exception $e){
+        $mensagem = "Falha na contagem de processos eletrônicos registrados";
+        $detalhes = InfraString::formatarJavaScript($this->tratarFalhaWebService($e));
+        throw new InfraException($mensagem, $e, $detalhes);
+    }
+  }
+
+  protected function consultarConectado(ProcessoEletronicoDTO $objProcessoEletronicoDTO)
+    {
+    try {
+        $objProcessoEletronicoBD = new ProcessoEletronicoBD($this->getObjInfraIBanco());
+        return $objProcessoEletronicoBD->consultar($objProcessoEletronicoDTO);
     }catch(Exception $e){
         $mensagem = "Falha na contagem de processos eletrônicos registrados";
         $detalhes = InfraString::formatarJavaScript($this->tratarFalhaWebService($e));
@@ -2889,36 +3048,298 @@ class ProcessoEletronicoRN extends InfraRN
         $msg_esperada = "NRE, '$nre', já possui trâmite em andamento para este destinatário";
         // Expressão regular para buscar o texto com o número do processo como coringa
         $regex = '/Não é possível executar o serviço de reprodução de trâmite do processo \d{5}\.\d{6}\/\d{4}-\d{2}, pois não há componentes digitais válidos a serem reproduzidos/';
-        if (mb_convert_encoding($arrayException['message'], 'ISO-8859-1', 'UTF-8') == $msg_esperada || preg_match($regex, mb_convert_encoding($arrayException['message'], 'ISO-8859-1', 'UTF-8'))) {
-          return $arrayException;
-        } else {
-          $detalhes = $this->tratarFalhaWebService($e);
-          throw new InfraException($mensagem, $e, $detalhes);
+      if (mb_convert_encoding($arrayException['message'], 'ISO-8859-1', 'UTF-8') == $msg_esperada || preg_match($regex, mb_convert_encoding($arrayException['message'], 'ISO-8859-1', 'UTF-8'))) {
+        return $arrayException;
+      } else {
+        $detalhes = $this->tratarFalhaWebService($e);
+        throw new InfraException($mensagem, $e, $detalhes);
+      }
+    }
+  }
+
+  public function validarProcessoMultiplosOrgaos($numIdProcedimento)
+  {
+      $objProcessoEletronicoDTO = new ProcessoEletronicoDTO();
+      $objProcessoEletronicoDTO->setDblIdProcedimento($numIdProcedimento);
+      $objTramiteBD = new TramiteBD(BancoSEI::getInstance());
+
+      $objTramiteDTO = $objTramiteBD->consultarPrimeiroTramite($objProcessoEletronicoDTO);
+    if ($objTramiteDTO === null) {
+      return false;
+    }
+
+      $objProcessoEletronicoRN = new ProcessoEletronicoRN();
+      $objMetadados = $objProcessoEletronicoRN->solicitarMetadados($objTramiteDTO->getNumIdTramite());
+
+      // Validar se unidade destino do multiplos órgãos existe na base de unidades do SEI
+      $objUnidadeDTO = new PenUnidadeDTO();
+      $objUnidadeDTO->setNumIdUnidadeRH($objMetadados->destinatario->numeroDeIdentificacaoDaEstrutura);
+      $objUnidadeDTO->retNumIdUnidade();
+
+      $objPenUnidadeRN = new PenUnidadeRN();
+    if ($objPenUnidadeRN->contar($objUnidadeDTO) == 0) {
+      return false;
+    }
+
+      // Verificar se o processo é de múltiplos órgãos
+      $propriedadesAdicionais = isset($objMetadados->propriedadesAdicionais)
+              ? ($objMetadados->propriedadesAdicionais ?: [])
+              : [];
+    if (in_array('multiplosOrgaos', array_column($propriedadesAdicionais, 'chave'))) {
+      foreach ($propriedadesAdicionais as $valor) {
+        if ($valor->chave === 'multiplosOrgaos' && $valor->valor === 'true') {
+          return true;
+          break;
         }
+      }
+    }
+        
+      return false;
+  }
+
+  /**
+   * Valida se o processo pode ter o cancelamento recusado
+   *
+   * @param int $idProcedimento
+   * @return void
+   */
+  public function validarProcessoRecusaCancelamento($idProcedimento, $motivoRecusa = '')
+  {
+    $objProcessoEletronicoDTO = new ProcessoEletronicoDTO();
+    $objProcessoEletronicoDTO->setDblIdProcedimento($idProcedimento);
+
+    $objTramiteBD = new TramiteBD(BancoSEI::getInstance());
+    $objTramiteDTO = $objTramiteBD->consultarPrimeiroTramite($objProcessoEletronicoDTO, ProcessoEletronicoRN::$STA_TIPO_TRAMITE_RECEBIMENTO);
+    if ($objTramiteDTO) {
+      $arrTiProcessoEletronico = [
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS),
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS),
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS),
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS),
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS_RECEBIDO),
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO),
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_RECUSA),
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO_AUTO)
+      ];
+
+      $objAtividadeDTO = new AtividadeDTO();
+      $objAtividadeDTO->setDblIdProtocolo($idProcedimento);
+      $objAtividadeDTO->setNumIdTarefa($arrTiProcessoEletronico, InfraDTO::$OPER_IN);
+      $objAtividadeDTO->setOrdDthAbertura(InfraDTO::$TIPO_ORDENACAO_DESC);
+      $objAtividadeDTO->setNumMaxRegistrosRetorno(1);
+      $objAtividadeDTO->retNumIdAtividade();
+      $objAtividadeDTO->retNumIdTarefa();
+      $objAtividadeDTO->retDblIdProcedimentoProtocolo();
+      $objAtividadeDTO->retDthAbertura();
+      $objAtividadeDTO->retDthConclusao();
+    
+      $objAtividadeRN = new AtividadeRN();
+      $objAtividadeDTO = $objAtividadeRN->consultarRN0033($objAtividadeDTO);
+
+      $objExpedirProcedimentoRN = new ExpedirProcedimentoRN();
+
+      if ($objAtividadeDTO !== null && in_array($objAtividadeDTO->getNumIdTarefa(), [ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS), ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS)])) {
+        $tramiteCanceladoRecusa = $this->consultarTramitesTodos(null, $objTramiteDTO->getStrNumeroRegistro());
+        if (count($tramiteCanceladoRecusa) > 0) {
+          $tramiteRecusa = $tramiteCanceladoRecusa[count($tramiteCanceladoRecusa) - 1]->situacaoAtual;
+          $arrayRecusa = [
+            ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO,
+            ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECUSADO,
+            ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO_AUTOMATICAMENTE
+          ];
+          if (in_array($tramiteRecusa, $arrayRecusa)) {
+            switch ($tramiteRecusa) {
+              case ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO:
+                $idTarefaRecusa = ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO;
+                  break;
+              case ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECUSADO:
+              case ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CIENCIA_RECUSA:
+                $idTarefaRecusa = ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_RECUSA;
+                  break;
+              case ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO_AUTOMATICAMENTE:
+                $idTarefaRecusa = ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO_AUTO;
+                  break;
+            }
+            
+            $objProcedimentoDTO = $objExpedirProcedimentoRN->consultarProcedimento($idProcedimento);
+            $this->gravarAtividadeMuiltiplosOrgaos($objProcedimentoDTO, $objTramiteDTO->getNumIdTramite(), $idTarefaRecusa, null, $motivoRecusa);
+          }
+        }
+      }
+    }
+  }
+
+  public function gravarAtividadeMuiltiplosOrgaos(ProcedimentoDTO $objProcedimentoDTO, $numIdTramite, $penTarefa, $numIdUnidade = null, $motivoRecusa = '')
+  {
+    $objTarefaDTO = new TarefaDTO();
+    $objTarefaDTO->retNumIdTarefa();
+    $objTarefaDTO->retStrSinLancarAndamentoFechado();
+    $objTarefaDTO->setStrIdTarefaModulo($penTarefa);
+
+    $objTarefaRN = new TarefaRN();
+    $objTarefaDTO = $objTarefaRN->consultar($objTarefaDTO);
+
+    if($objTarefaDTO === null) {
+      return false;
+    }
+
+    $idTarefa = $objTarefaDTO->getNumIdTarefa();
+    $strDataHoraAtual = InfraData::getStrDataHoraAtual();
+    $objAtividadeDTO = new AtividadeDTO();
+    $objAtividadeDTO->setDblIdProtocolo($objProcedimentoDTO->getDblIdProcedimento());
+    $objAtividadeDTO->setNumIdUnidade($numIdUnidade ?? SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+    $objAtividadeDTO->setNumIdUsuario(SessaoSEI::getInstance()->getNumIdUsuario());
+    $objAtividadeDTO->setNumIdUnidadeOrigem(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+    $objAtividadeDTO->setNumIdUsuarioOrigem(SessaoSEI::getInstance()->getNumIdUsuario());
+    $objAtividadeDTO->setNumIdUsuarioAtribuicao(SessaoSEI::getInstance()->getNumIdUsuario());
+    $objAtividadeDTO->setNumIdTarefa($idTarefa);
+    $objAtividadeDTO->setStrSinInicial('N');
+    $objAtividadeDTO->setDtaPrazo(null);
+    $objAtividadeDTO->setNumIdUsuarioAtribuicao(null);
+    $objAtividadeDTO->setNumIdUsuarioVisualizacao(null);
+    $objAtividadeDTO->setDthAbertura($strDataHoraAtual);
+    $objAtividadeDTO->setNumTipoVisualizacao(AtividadeRN::$TV_VISUALIZADO);
+
+    if ($objTarefaDTO->getStrSinLancarAndamentoFechado() == 'S') {
+      //lança andamento fechado
+      $objAtividadeDTO->setNumIdUsuarioConclusao(SessaoSEI::getInstance()->getNumIdUsuario());
+      $objAtividadeDTO->setDthConclusao($strDataHoraAtual);
+    } else {
+      $objAtividadeDTO->setNumIdUsuarioConclusao(null);
+      $objAtividadeDTO->setDthConclusao(null);
+    }
+
+    $objAtividadeBD = new AtividadeBD($this->getObjInfraIBanco());
+    $objAtividadeDTO = $objAtividadeBD->cadastrar($objAtividadeDTO);
+
+    $objAtributoAndamentoRN = new AtributoAndamentoRN();
+
+    $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+    $objAtributoAndamentoDTO->setStrNome('PROTOCOLO_FORMATADO');
+    $objAtributoAndamentoDTO->setStrValor($objProcedimentoDTO->getStrProtocoloProcedimentoFormatado());
+    $objAtributoAndamentoDTO->setStrIdOrigem($objProcedimentoDTO->getDblIdProcedimento());
+    $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+    $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+
+    if (!empty($motivoRecusa)) {
+      $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+      $objAtributoAndamentoDTO->setStrNome('MOTIVO_RECUSA');
+      $objAtributoAndamentoDTO->setStrValor($motivoRecusa);
+      $objAtributoAndamentoDTO->setStrIdOrigem($objProcedimentoDTO->getDblIdProcedimento());
+      $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+      $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+    }
+
+    $arrObjTramite = $this->consultarTramites($numIdTramite);
+
+    $objTramite = array_pop($arrObjTramite);
+
+    $objEstrutura = $this->consultarEstrutura(
+        $objTramite->destinatario->identificacaoDoRepositorioDeEstruturas,
+        $objTramite->destinatario->numeroDeIdentificacaoDaEstrutura,
+        true
+    );
+
+    $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+    $objAtributoAndamentoDTO->setStrNome('UNIDADE');
+    $objAtributoAndamentoDTO->setStrValor($objEstrutura->nome);
+    $objAtributoAndamentoDTO->setStrIdOrigem($objEstrutura->numeroDeIdentificacaoDaEstrutura);
+    $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+    $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+
+    $objRepositorioDTO = $this->consultarRepositoriosDeEstruturas($objTramite->destinatario->identificacaoDoRepositorioDeEstruturas);
+
+    if (!empty($objRepositorioDTO)) {
+      $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+      $objAtributoAndamentoDTO->setStrNome('REPOSITORIO');
+      $objAtributoAndamentoDTO->setStrValor($objRepositorioDTO->getStrNome());
+      $objAtributoAndamentoDTO->setStrIdOrigem($objRepositorioDTO->getNumId());
+      $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+      $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+    }
+      
+  }
+
+  public function cadastrarAtividadePedidoSincronizacao(ProcedimentoDTO $objProcedimentoDTO, string $tarefa)
+    {
+    try {
+        $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo($tarefa);
+
+        $objTarefaDTO = new TarefaDTO();
+        $objTarefaDTO->retNumIdTarefa();
+        $objTarefaDTO->retStrSinLancarAndamentoFechado();
+        $objTarefaDTO->setNumIdTarefa($idTarefa);
+
+        $objTarefaRN = new TarefaRN();
+        $objTarefaDTO = $objTarefaRN->consultar($objTarefaDTO);
+
+      if($objTarefaDTO === null) {
+        return false;
+      }
+
+        $idTarefa = $objTarefaDTO->getNumIdTarefa();
+        $strDataHoraAtual = InfraData::getStrDataHoraAtual();
+        $objAtividadeDTO = new AtividadeDTO();
+        $objAtividadeDTO->setDblIdProtocolo($objProcedimentoDTO->getDblIdProcedimento());
+        $objAtividadeDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+        $objAtividadeDTO->setNumIdUsuario(SessaoSEI::getInstance()->getNumIdUsuario());
+        $objAtividadeDTO->setNumIdUnidadeOrigem(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+        $objAtividadeDTO->setNumIdUsuarioOrigem(SessaoSEI::getInstance()->getNumIdUsuario());
+        $objAtividadeDTO->setNumIdUsuarioAtribuicao(SessaoSEI::getInstance()->getNumIdUsuario());
+        $objAtividadeDTO->setNumIdTarefa($idTarefa);
+        $objAtividadeDTO->setStrSinInicial('N');
+        $objAtividadeDTO->setDtaPrazo(null);
+        $objAtividadeDTO->setNumIdUsuarioAtribuicao(null);
+        $objAtividadeDTO->setNumIdUsuarioVisualizacao(null);
+        $objAtividadeDTO->setDthAbertura($strDataHoraAtual);
+        $objAtividadeDTO->setNumTipoVisualizacao(AtividadeRN::$TV_VISUALIZADO);
+
+      if ($objTarefaDTO->getStrSinLancarAndamentoFechado() == 'S') {
+        //lança andamento fechado
+        $objAtividadeDTO->setNumIdUsuarioConclusao(SessaoSEI::getInstance()->getNumIdUsuario());
+        $objAtividadeDTO->setDthConclusao($strDataHoraAtual);
+      } else {
+        $objAtividadeDTO->setNumIdUsuarioConclusao(null);
+        $objAtividadeDTO->setDthConclusao(null);
+      }
+
+        $objAtividadeBD = new AtividadeBD($this->getObjInfraIBanco());
+        $objAtividadeDTO = $objAtividadeBD->cadastrar($objAtividadeDTO);
+
+        $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+        $objAtributoAndamentoDTO->setStrNome('PROTOCOLO_FORMATADO');
+        $objAtributoAndamentoDTO->setStrValor($objProcedimentoDTO->getStrProtocoloProcedimentoFormatado());
+        $objAtributoAndamentoDTO->setStrIdOrigem($objProcedimentoDTO->getDblIdProcedimento());
+        $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+        $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
+        $objAtributoAndamentoRN = new AtributoAndamentoRN();
+        $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+    } catch (\Exception $e) {
+        $this->gravarLogDebug("Erro ao gravar atividade múltiplos órgãos: $e", 0, true);
     }
   }
   
   public function tratarCodigoErro($idRepositorioEstrutura, $stringJson, $mensagem)
     {
-      try {
-        // Agora volta para UTF-8
-        $messageUtf8 = mb_convert_encoding($stringJson, 'UTF-8', 'ISO-8859-1');
-        // Decodifica para array
-        $json = json_decode($messageUtf8, true);
-        if (isset($json['codigoErro']) && isset($json['message'])) {
-          switch ($json['codigoErro']) {
-            case '0055':
-              $objRepositorioDTO = $this->consultarRepositoriosDeEstruturas($idRepositorioEstrutura);
-              $nome = $objRepositorioDTO->getStrNome();
-              $mensagem = "A unidade pesquisada não está vinculada à estrutura organizacional selecionada: "
-                . $nome . ". Por favor, verifique se a unidade pertence a outra estrutura.";
+    try {
+      // Agora volta para UTF-8
+      $messageUtf8 = mb_convert_encoding($stringJson, 'UTF-8', 'ISO-8859-1');
+      // Decodifica para array
+      $json = json_decode($messageUtf8, true);
+      if (isset($json['codigoErro']) && isset($json['message'])) {
+        switch ($json['codigoErro']) {
+          case '0055':
+            $objRepositorioDTO = $this->consultarRepositoriosDeEstruturas($idRepositorioEstrutura);
+            $nome = $objRepositorioDTO->getStrNome();
+            $mensagem = "A unidade pesquisada não está vinculada à estrutura organizacional selecionada: "
+              . $nome . ". Por favor, verifique se a unidade pertence a outra estrutura.";
               break;
-          }
-
         }
-      } catch (Exception $e) {
-        // Não faz nada, pois a mensagem já está definida
+
       }
+    } catch (Exception $e) {
+      // Não faz nada, pois a mensagem já está definida
+    }
 
       return $mensagem;
   }
